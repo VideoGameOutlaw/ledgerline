@@ -1,0 +1,71 @@
+/** Probability distributions. */
+import { ERR, finite, type Scalar } from '../core/value.ts';
+import { alias, fn } from '../engine/context.ts';
+import { betaI, gamma, gammaPQ, invertCdf, lgamma, normCdf, normInv, normPdf } from './special.ts';
+import { combin } from './math.ts';
+
+const G = 'Distributions';
+export const chiRight = (x: number, df: number): number => (x <= 0 ? 1 : gammaPQ(df / 2, x / 2)[1]);
+/** P(T > t) for t >= 0. */
+export const tTail = (t: number, df: number): number => 0.5 * betaI(df / (df + t * t), df / 2, 0.5);
+const tCdf = (t: number, df: number): number => (t >= 0 ? 1 - tTail(t, df) : tTail(-t, df));
+const fCdf = (x: number, a: number, b: number): number => (x <= 0 ? 0 : betaI((a * x) / (a * x + b), a / 2, b / 2));
+const logCombin = (n: number, k: number): number => lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1);
+const binPmf = (k: number, n: number, p: number): number => (p === 0 ? (k === 0 ? 1 : 0) : p === 1 ? (k === n ? 1 : 0) : n < 60 ? combin(n, k) * p ** k * (1 - p) ** (n - k) : Math.exp(logCombin(n, k) + k * Math.log(p) + (n - k) * Math.log1p(-p)));
+const binCdf = (k: number, n: number, p: number): number => (k >= n ? 1 : k < 0 ? 0 : betaI(1 - p, n - k, k + 1));
+const poisPmf = (k: number, m: number): number => (m === 0 ? (k === 0 ? 1 : 0) : Math.exp(-m + k * Math.log(m) - lgamma(k + 1)));
+const prob = (p: number): void => { if (!(p > 0 && p < 1)) throw ERR.NUM; };
+const pos = (...v: number[]): void => { if (v.some(n => !(n > 0))) throw ERR.NUM; };
+
+fn(G, 'NORM.DIST(x,mean,standard_dev,cumulative)', 'nnnb', 'Normal distribution', (x, m, s, c) => { pos(s); const z = (x - m) / s; return c ? normCdf(z) : normPdf(z) / s; });
+fn(G, 'NORM.INV(probability,mean,standard_dev)', 'nnn', 'Inverse normal distribution', (p, m, s) => { prob(p); pos(s); return m + s * normInv(p); });
+fn(G, 'NORM.S.DIST(z,cumulative)', 'nb', 'Standard normal distribution', (z, c) => (c ? normCdf(z) : normPdf(z)));
+fn(G, 'NORM.S.INV(probability)', 'n', 'Inverse standard normal', p => { prob(p); return normInv(p); });
+fn(G, 'GAUSS(z)', 'n', 'Standard normal probability between 0 and z', z => normCdf(z) - 0.5);
+fn(G, 'PHI(x)', 'n', 'Standard normal density', normPdf);
+fn(G, 'STANDARDIZE(x,mean,standard_dev)', 'nnn', 'Z-score', (x, m, s) => { pos(s); return (x - m) / s; });
+fn(G, 'FISHER(x)', 'n', 'Fisher transformation', x => (Math.abs(x) >= 1 ? ERR.NUM : Math.atanh(x)));
+fn(G, 'FISHERINV(y)', 'n', 'Inverse Fisher transformation', Math.tanh);
+fn(G, 'CONFIDENCE.NORM(alpha,standard_dev,size)', 'nnn', 'Normal confidence half-width', (a, s, n) => { prob(a); pos(s); n = Math.trunc(n); if (n < 1) return ERR.NUM; return (-normInv(a / 2) * s) / Math.sqrt(n); });
+fn(G, 'CONFIDENCE.T(alpha,standard_dev,size)', 'nnn', 'Student confidence half-width', (a, s, n) => { prob(a); pos(s); n = Math.trunc(n); if (n < 2) return ERR.DIV0; return (tInv(1 - a / 2, n - 1) * s) / Math.sqrt(n); });
+fn(G, 'LOGNORM.DIST(x,mean,standard_dev,cumulative)', 'nnnb', 'Lognormal distribution', (x, m, s, c) => { pos(x, s); const z = (Math.log(x) - m) / s; return c ? normCdf(z) : normPdf(z) / (s * x); });
+fn(G, 'LOGNORM.INV(probability,mean,standard_dev)', 'nnn', 'Inverse lognormal', (p, m, s) => { prob(p); pos(s); return Math.exp(m + s * normInv(p)); });
+
+const tInv = (p: number, df: number): number => (p === 0.5 ? 0 : p < 0.5 ? -tInv(1 - p, df) : invertCdf(t => 1 - tTail(t, df), p, 0, Infinity));
+const dfOf = (n: number): number => { const d = Math.trunc(n); if (d < 1) throw ERR.NUM; return d; };
+fn(G, 'T.DIST(x,deg_freedom,cumulative)', 'nnb', 'Student t, left tail or density', (t, n, c) => { const d = dfOf(n); return c ? tCdf(t, d) : Math.exp(lgamma((d + 1) / 2) - lgamma(d / 2)) / Math.sqrt(d * Math.PI) * (1 + t * t / d) ** (-(d + 1) / 2); });
+fn(G, 'T.DIST.RT(x,deg_freedom)', 'nn', 'Student t, right tail', (t, n) => 1 - tCdf(t, dfOf(n)));
+fn(G, 'T.DIST.2T(x,deg_freedom)', 'nn', 'Student t, both tails', (t, n) => (t < 0 ? ERR.NUM : 2 * tTail(t, dfOf(n))));
+fn(G, 'T.INV(probability,deg_freedom)', 'nn', 'Inverse Student t, left tail', (p, n) => { prob(p); return tInv(p, dfOf(n)); });
+fn(G, 'T.INV.2T(probability,deg_freedom)', 'nn', 'Inverse Student t, both tails', (p, n) => { if (p <= 0 || p > 1) return ERR.NUM; return tInv(1 - p / 2, dfOf(n)); });
+fn(G, 'CHISQ.DIST(x,deg_freedom,cumulative)', 'nnb', 'Chi-squared, left tail or density', (x, n, c) => { const d = dfOf(n); if (x < 0) return ERR.NUM; return c ? gammaPQ(d / 2, x / 2)[0] : finite(x === 0 ? (d === 2 ? 0.5 : d < 2 ? Infinity : 0) : Math.exp((d / 2 - 1) * Math.log(x) - x / 2 - (d / 2) * Math.LN2 - lgamma(d / 2))); });
+fn(G, 'CHISQ.DIST.RT(x,deg_freedom)', 'nn', 'Chi-squared, right tail', (x, n) => (x < 0 ? ERR.NUM : chiRight(x, dfOf(n))));
+fn(G, 'CHISQ.INV(probability,deg_freedom)', 'nn', 'Inverse chi-squared, left tail', (p, n) => { if (p === 0) return 0; prob(p); const d = dfOf(n); return invertCdf(x => gammaPQ(d / 2, x / 2)[0], p, 0, Infinity); });
+fn(G, 'CHISQ.INV.RT(probability,deg_freedom)', 'nn', 'Inverse chi-squared, right tail', (p, n) => { prob(p); const d = dfOf(n); return invertCdf(x => -chiRight(x, d), -p, 0, Infinity); });
+fn(G, 'F.DIST(x,deg_freedom1,deg_freedom2,cumulative)', 'nnnb', 'F distribution, left tail or density', (x, p, q, c) => { const a = dfOf(p), b = dfOf(q); if (x < 0) return ERR.NUM; return c ? fCdf(x, a, b) : finite(x === 0 ? (a === 2 ? 1 : a < 2 ? Infinity : 0) : Math.exp((a / 2) * Math.log(a / b) + (a / 2 - 1) * Math.log(x) - ((a + b) / 2) * Math.log1p((a * x) / b) - lgamma(a / 2) - lgamma(b / 2) + lgamma((a + b) / 2))); });
+fn(G, 'F.DIST.RT(x,deg_freedom1,deg_freedom2)', 'nnn', 'F distribution, right tail', (x, p, q) => { const a = dfOf(p), b = dfOf(q); return x < 0 ? ERR.NUM : x === 0 ? 1 : betaI(b / (a * x + b), b / 2, a / 2); });
+fn(G, 'F.INV(probability,deg_freedom1,deg_freedom2)', 'nnn', 'Inverse F, left tail', (p, m, n) => { prob(p); const a = dfOf(m), b = dfOf(n); return invertCdf(x => fCdf(x, a, b), p, 0, Infinity); });
+fn(G, 'F.INV.RT(probability,deg_freedom1,deg_freedom2)', 'nnn', 'Inverse F, right tail', (p, m, n) => { prob(p); const a = dfOf(m), b = dfOf(n); return invertCdf(x => -betaI(b / (a * x + b), b / 2, a / 2), -p, 0, Infinity); });
+fn(G, 'BINOM.DIST(number_s,trials,probability_s,cumulative)', 'nnnb', 'Binomial distribution', (k, n, p, c) => { k = Math.trunc(k); n = Math.trunc(n); if (k < 0 || k > n || p < 0 || p > 1) return ERR.NUM; return c ? binCdf(k, n, p) : binPmf(k, n, p); });
+fn(G, 'BINOM.DIST.RANGE(trials,probability_s,number_s,[number_s2])', 'nnnn?', 'Probability of a count between two limits', (n, p, a, b = a) => { n = Math.trunc(n); a = Math.trunc(a); b = Math.trunc(b); if (a < 0 || b < a || b > n || p < 0 || p > 1) return ERR.NUM; let s = 0; for (let k = a; k <= b; k++) s += binPmf(k, n, p); return s; });
+fn(G, 'BINOM.INV(trials,probability_s,alpha)', 'nnn', 'Smallest count whose cumulative binomial reaches alpha', (n, p, a) => { n = Math.trunc(n); prob(p); prob(a); let lo = 0, hi = n; while (lo < hi) { const m = (lo + hi) >> 1; if (binCdf(m, n, p) >= a * (1 - 1e-14)) hi = m; else lo = m + 1; } return lo; });
+fn(G, 'NEGBINOM.DIST(number_f,number_s,probability_s,cumulative)', 'nnnb', 'Negative binomial distribution', (f, s, p, c) => { f = Math.trunc(f); s = Math.trunc(s); if (f < 0 || s < 1 || p <= 0 || p >= 1) return ERR.NUM; return c ? betaI(p, s, f + 1) : combin(f + s - 1, s - 1) * p ** s * (1 - p) ** f; });
+fn(G, 'POISSON.DIST(x,mean,cumulative)', 'nnb', 'Poisson distribution', (k, m, c) => { k = Math.trunc(k); if (k < 0 || m < 0) return ERR.NUM; return c ? (m === 0 ? 1 : gammaPQ(k + 1, m)[1]) : poisPmf(k, m); });
+fn(G, 'EXPON.DIST(x,lambda,cumulative)', 'nnb', 'Exponential distribution', (x, l, c) => { if (x < 0 || l <= 0) return ERR.NUM; return c ? -Math.expm1(-l * x) : l * Math.exp(-l * x); });
+fn(G, 'GAMMA.DIST(x,alpha,beta,cumulative)', 'nnnb', 'Gamma distribution', (x, a, b, c) => { pos(a, b); if (x < 0) return ERR.NUM; return c ? gammaPQ(a, x / b)[0] : finite(x === 0 ? (a === 1 ? 1 / b : a < 1 ? Infinity : 0) : Math.exp((a - 1) * Math.log(x) - x / b - a * Math.log(b) - lgamma(a))); });
+fn(G, 'GAMMA.INV(probability,alpha,beta)', 'nnn', 'Inverse gamma', (p, a, b) => { pos(a, b); if (p === 0) return 0; prob(p); return b * invertCdf(x => gammaPQ(a, x)[0], p, 0, Infinity); });
+fn(G, 'BETA.DIST(x,alpha,beta,cumulative,[A],[B])', 'nnnbn?n?', 'Beta distribution on [A, B]', (x, a, b, c, lo = 0, hi = 1) => { pos(a, b); if (x < lo || x > hi || lo === hi) return ERR.NUM; const z = (x - lo) / (hi - lo); return c ? betaI(z, a, b) : finite(Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + (a - 1) * Math.log(z) + (b - 1) * Math.log1p(-z)) / (hi - lo)); });
+fn(G, 'BETA.INV(probability,alpha,beta,[A],[B])', 'nnnn?n?', 'Inverse beta on [A, B]', (p, a, b, lo = 0, hi = 1) => { pos(a, b); prob(p); return lo + (hi - lo) * invertCdf(x => betaI(x, a, b), p, 0, 1); });
+fn(G, 'WEIBULL.DIST(x,alpha,beta,cumulative)', 'nnnb', 'Weibull distribution', (x, a, b, c) => { pos(a, b); if (x < 0) return ERR.NUM; const q = (x / b) ** a; return c ? -Math.expm1(-q) : finite((a / b) * (x / b) ** (a - 1) * Math.exp(-q)); });
+fn(G, 'HYPGEOM.DIST(sample_s,number_sample,population_s,number_pop,cumulative)', 'nnnnb', 'Hypergeometric distribution', (k, n, K, N, c): Scalar => {
+  [k, n, K, N] = [k, n, K, N].map(Math.trunc);
+  if (k < 0 || k > Math.min(n, K) || k < n - N + K || n <= 0 || n > N || K <= 0 || K > N) return ERR.NUM;
+  const pmf = (j: number): number => Math.exp(logCombin(K, j) + logCombin(N - K, n - j) - logCombin(N, n));
+  if (!c) return pmf(k);
+  let s = 0;
+  for (let j = Math.max(0, n - N + K); j <= k; j++) s += pmf(j);
+  return s;
+});
+fn(G, 'GAMMALN.PRECISE(x)', 'n', 'Natural log of the gamma function', x => (x > 0 ? lgamma(x) : ERR.NUM));
+fn(G, 'BETA(a,b)', 'nn', 'Beta function', (a, b) => { pos(a, b); return a + b < 20 ? gamma(a) * gamma(b) / gamma(a + b) : Math.exp(lgamma(a) + lgamma(b) - lgamma(a + b)); });
+alias('NORMSINV', 'NORM.S.INV'); alias('NORMINV', 'NORM.INV'); alias('NORMDIST', 'NORM.DIST'); alias('BINOMDIST', 'BINOM.DIST'); alias('POISSON', 'POISSON.DIST'); alias('EXPONDIST', 'EXPON.DIST'); alias('WEIBULL', 'WEIBULL.DIST');
